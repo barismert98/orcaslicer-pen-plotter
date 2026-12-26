@@ -1,0 +1,12 @@
+[project]
+name = "pen-plotter"
+version = "0.2.1"
+description = "Pen Plotter: turns a 3D printer into a pen plotter. Type text in a single-line font, place it on paper on the bed, and send the job from OrcaSlicer with Print plate. Heaters stay off and nothing extrudes."
+requires-python = ">=3.12"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "OrcaSlicer Plugin Factory" }]
+dependencies = []
+
+[tool.orcaslicer]
+package = "pen_plotter"
