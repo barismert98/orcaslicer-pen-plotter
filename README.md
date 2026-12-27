@@ -8,6 +8,8 @@ Write on paper with your 3D printer. Type a label or a short note in OrcaSlicer,
 
 **Experimental: nobody has drawn on paper with it yet.** On a real printer, only the start moves (lower the bed, home) have been run, on a Bambu Lab X1 Carbon. The pause, the printable pen holder and every move with a pen are untried. Every other printer is untried from the first move. If you go first, watch every run, ready to switch the printer off.
 
+See [How to Use](docs/HOW_TO_USE.md) for a step-by-step guide, settings reference, and troubleshooting.
+
 ## The first run is a rehearsal with nothing fitted
 
 Nobody has seen yet whether a printer waits at the pause, so the first run is an empty one. The tab makes no job with a pen before you have done it.
