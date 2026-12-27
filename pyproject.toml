@@ -1,10 +1,10 @@
 [project]
 name = "pen-plotter"
-version = "0.2.1"
-description = "Pen Plotter: turns a 3D printer into a pen plotter. Type text in a single-line font, place it on paper on the bed, and send the job from OrcaSlicer with Print plate. Heaters stay off and nothing extrudes."
+version = "0.3.0"
+description = "Experimental, not drawn on paper yet: write on paper with your 3D printer. Type text in a single-line font, place it on paper on the bed, and open it in OrcaSlicer as a job that keeps the heaters off and extrudes nothing."
 requires-python = ">=3.12"
 license = "GPL-3.0-or-later"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/pen_plotter/core/font_data/LICENSE-hershey.txt"]
 authors = [{ name = "OrcaSlicer Plugin Factory" }]
 dependencies = []
 

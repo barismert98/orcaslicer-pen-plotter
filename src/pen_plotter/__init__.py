@@ -32,6 +32,14 @@ def orca_version():
         return FALLBACK_ORCA_VERSION
 
 
+def plate_objects():
+    """How many models are on the plates, or None when OrcaSlicer cannot say."""
+    try:
+        return orca.host.model().object_count()
+    except RuntimeError:
+        return None
+
+
 class PenPlotterPage(orca.pages.PagesPluginCapabilityBase):
     def get_name(self):
         return PAGE_NAME
@@ -45,7 +53,8 @@ class PenPlotterPage(orca.pages.PagesPluginCapabilityBase):
 
     def on_message(self, data):
         """Runs in a plugin callback, where storage() is available. Every job is small, so it stays here."""
-        context = jobs.Context(preset_value, preset_keys, orca_version(), orca.host.plugin.storage(), plate.open_in_orca)
+        context = jobs.Context(preset_value, preset_keys, orca_version(), orca.host.plugin.storage(), plate.open_in_orca,
+                               plate_objects, plate.window_title)
         self.post_message(jobs.handle(context, data))
 
 

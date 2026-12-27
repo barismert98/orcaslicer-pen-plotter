@@ -2,7 +2,7 @@
 
 Bed, excluded areas, pause G-code and speed limits all come from the preset, so any printer with
 a build volume works. Only the start sequence depends on the model: the X1 Carbon gets Bambu's
-tested one, every other printer a portable one (see gcode.py).
+own, every other printer a portable one (see gcode.py).
 """
 from __future__ import annotations
 
@@ -10,9 +10,10 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
+from .errors import JobRefused
 from .paths import Point
 
-TESTED_MODEL = "Bambu Lab X1 Carbon"
+X1C_MODEL = "Bambu Lab X1 Carbon"
 FAMILY_BAMBU_X1, FAMILY_GENERIC = "bambu_x1", "generic"
 
 DRAW_SPEED_DEFAULT = 40.0  # mm/s
@@ -52,7 +53,7 @@ class MachineProfile:
     max_speed_xy: float
     max_speed_z: float
     max_accel_xy: float
-    tested: bool
+    start_tried: bool  # the start sequence has run on a real printer of this model; a whole job has not
 
 
 def _first_number(text: str | None, fallback: str) -> float:
@@ -77,11 +78,15 @@ def profile_from_preset(value_of: Callable[[str], str | None]) -> MachineProfile
     def number(key: str) -> float:
         return _first_number(value_of(key), FALLBACK[key])
 
-    bed = _polygon(value_of("printable_area")) or _polygon(FALLBACK["printable_area"])
     model = (value_of("printer_model") or "").strip()
-    tested = model == TESTED_MODEL
+    is_x1c = model == X1C_MODEL
+    bed = _polygon(value_of("printable_area"))
+    if len(bed) < 3 or NUMBER.search(value_of("printable_height") or "") is None:
+        if not is_x1c:  # the X1 Carbon's size must never stand in for another printer's
+            raise JobRefused("OrcaSlicer did not report this printer's bed size and height, so no job can be checked.")
+        bed = bed if len(bed) >= 3 else _polygon(FALLBACK["printable_area"])
     excluded_value = value_of("bed_exclude_area")
-    if excluded_value is None and tested:
+    if excluded_value is None and is_x1c:
         excluded_value = FALLBACK["bed_exclude_area"]  # the purge corner is the X1C's own
     excluded = _polygon(excluded_value)
     return MachineProfile(
@@ -92,9 +97,9 @@ def profile_from_preset(value_of: Callable[[str], str | None]) -> MachineProfile
         height=number("printable_height"),
         excluded=(excluded,) if len(excluded) >= 3 else (),
         pause_lines=_pause_lines(value_of("machine_pause_gcode")),
-        family=FAMILY_BAMBU_X1 if tested else FAMILY_GENERIC,
+        family=FAMILY_BAMBU_X1 if is_x1c else FAMILY_GENERIC,
         max_speed_xy=min(number("machine_max_speed_x"), number("machine_max_speed_y")),
         max_speed_z=number("machine_max_speed_z"),
         max_accel_xy=min(number("machine_max_acceleration_x"), number("machine_max_acceleration_y")),
-        tested=tested,
+        start_tried=is_x1c,
     )

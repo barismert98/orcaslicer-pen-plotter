@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 from . import safety
@@ -169,5 +170,11 @@ def gcode_3mf(text: str, seconds: float, settings: dict, orca_version: str) -> b
 
 def checked_package(job: Job, profile: MachineProfile, pen: PenSettings, settings: dict, orca_version: str) -> bytes:
     """Packs only text that passes the safety gate, checked again here because this is the last step."""
-    safety.check_gcode(job.text, profile, (pen.offset_x, pen.offset_y), job.floor_z, pen.safe_z)
+    pen.validate()
+    # The pen settings, not the job, have the last word on how low and where the pen may go.
+    limits = replace(
+        job.limits, pen_offset=(pen.offset_x, pen.offset_y), safe_z=pen.safe_z,
+        floor_z=max(job.limits.floor_z, pen.lowest_z),
+    )
+    safety.check_gcode(job.text, profile, limits)
     return gcode_3mf(job.text, job.seconds, settings, orca_version)

@@ -1,7 +1,7 @@
 """Paper, pen and placement: where the drawing lands on the bed, and whether it may.
 
 Paper coordinates: origin at the sheet's bottom-left (the corner nearest the user, on the left),
-y away from the user, in mm. The sheet may hang off the bed; only what is drawn must be on it.
+y away from the user, in mm. The whole sheet must lie on the bed, and so must all that is drawn.
 Z is the nozzle's height; the pen tip sits `protrusion` mm below the nozzle.
 """
 from __future__ import annotations
@@ -21,11 +21,23 @@ DEFAULT_MARGIN = 10.0
 
 MIN_PROTRUSION = 2.0  # the nozzle must stay clear of the paper
 MIN_NOZZLE_CLEARANCE = 1.0  # the nozzle never goes lower than this above the bed, whatever the settings
-SPRING_MIN, SPRING_MAX = 0.5, 15.0
+SPRING_MIN, SPRING_MAX = 1.5, 15.0
 LIFT_MIN, LIFT_MAX = 0.5, 10.0
 MAX_OFFSET = 80.0
-BACK_EDGE_KEEP = 2.0  # mm between the writing area's top and the bed's back edge, by default
 SAFE_CLEARANCE = 10.0  # the nozzle's height above the pen-tip-on-paper height while homing and parking
+FITTING_INSET = 10.0  # mm behind the paper's front edge: where the pen hangs at the pause
+FITTING_STEP = 1.0  # mm; how finely a reachable place behind that is looked for
+PLACEMENT_STEPS = 50  # how finely the default place moves toward the bed's middle
+
+# The touch test draws lines from just above the measured height to just below it. When line 1 leaves
+# no mark, the last line presses at most TOUCH_SPAN into the spring, less than any spring allowed here.
+# That is arithmetic on the designed travel: no printed holder has been measured yet.
+TOUCH_LINES = 10
+TOUCH_START_ABOVE = 0.8  # mm above the ruler reading of how far the tip sits below the nozzle
+TOUCH_STEP = 0.15
+TOUCH_SPAN = TOUCH_STEP * (TOUCH_LINES - 1)
+TOUCH_TOLERANCE = 1.0  # a touch height further than this from the ruler reading belongs to another setup
+ROUNDING = 1e-6
 
 
 @dataclass(frozen=True)
@@ -71,6 +83,8 @@ class PenSettings:
     press_depth: float = 0.5
     pen_up_lift: float = 2.0
     touch_z: float | None = None  # nozzle Z at which the pen first marks the paper
+    measured: bool = False  # the user has saved a ruler reading; until then `protrusion` is only a placeholder
+    offset_checked: bool = False  # the offset cross was drawn and its place typed in; until then the offset is an estimate
 
     def validate(self) -> None:
         numbers = [self.offset_x, self.offset_y, self.protrusion, self.spring_travel, self.press_depth, self.pen_up_lift]
@@ -90,10 +104,16 @@ class PenSettings:
             raise JobRefused(f"Pen lift must be between {LIFT_MIN:g} and {LIFT_MAX:g} mm.")
         if abs(self.offset_x) > MAX_OFFSET or abs(self.offset_y) > MAX_OFFSET:
             raise JobRefused(f"Pen offsets must be within {MAX_OFFSET:g} mm of the nozzle.")
+        if self.touch_z is not None and abs(self.touch_z - self.protrusion) > TOUCH_TOLERANCE + ROUNDING:
+            raise JobRefused("The saved touch height does not belong to this pen measurement. Run the touch test again.")
+
+    def require_measured(self) -> None:
+        if not self.measured:
+            raise JobRefused("Measure the pen first: type how far its tip sits below the nozzle, then press Save.")
 
     def _touch(self) -> float:
         if self.touch_z is None:
-            raise JobRefused("Run the touch calibration first, so the plugin knows where the pen meets the paper.")
+            raise JobRefused("Set up the pen first: measure it and draw the touch test, so the plugin knows where the pen meets the paper.")
         return self.touch_z
 
     @property
@@ -105,21 +125,74 @@ class PenSettings:
         return self._touch() + self.pen_up_lift
 
     @property
+    def lowest_z(self) -> float:
+        """The lowest nozzle height any job for this pen may use, whatever its touch height."""
+        return self.protrusion - TOUCH_TOLERANCE - self.press_depth
+
+    @property
     def safe_z(self) -> float:
         return self.protrusion + SAFE_CLEARANCE
 
 
-def default_placement(paper: Paper, profile: MachineProfile, pen: PenSettings | None = None) -> Placement:
-    """Centered on the part of the bed that both the pen and the nozzle reach, but moved toward the
-    user when the writing area's top would be off that part's back edge: text starts at the top, so
-    a tall sheet like A4 on a 256 mm bed still takes short text."""
-    offset_x, offset_y = (pen.offset_x, pen.offset_y) if pen else (0.0, 0.0)
+def reach(profile: MachineProfile, pen: PenSettings) -> tuple:
+    """The box (x0, y0, x1, y1) around the places the pen can draw with the nozzle still over the bed.
+    On a round bed its corners are out of reach."""
     (x0, y0), (x1, y1) = profile.bed_min, profile.bed_max
-    reach_x0, reach_x1 = max(x0, x0 + offset_x), min(x1, x1 + offset_x)
-    reach_y0, reach_y1 = max(y0, y0 + offset_y), min(y1, y1 + offset_y)
-    center_y = (reach_y0 + reach_y1) / 2
-    highest_center = reach_y1 - BACK_EDGE_KEEP - (paper.height / 2 - paper.margin)
-    return Placement(((reach_x0 + reach_x1) / 2, min(center_y, highest_center)))
+    return (max(x0, x0 + pen.offset_x), max(y0, y0 + pen.offset_y), min(x1, x1 + pen.offset_x), min(y1, y1 + pen.offset_y))
+
+
+def paper_corners(paper: Paper, placement: Placement) -> list[Point]:
+    """Counter-clockwise from the front left corner."""
+    x0, y0 = placement.center[0] - paper.width / 2, placement.center[1] - paper.height / 2
+    x1, y1 = x0 + paper.width, y0 + paper.height
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def lies_on_bed(paper: Paper, placement: Placement, profile: MachineProfile) -> bool:
+    """Whether the whole sheet has bed under it. Asks the bed's own shape, so a round bed counts as round."""
+    corners = paper_corners(paper, placement)
+    (x0, y0), (x1, y1) = corners[0], corners[2]
+    notched = any(x0 < x < x1 and y0 < y < y1 for x, y in profile.bed)  # a corner of the bed cut into the sheet
+    return not notched and all(inside(corner, profile.bed) for corner in corners)
+
+
+def check_paper(paper: Paper, placement: Placement, profile: MachineProfile) -> None:
+    if lies_on_bed(paper, placement, profile):
+        return
+    past = [f"{gap:.0f} mm past the {side}" for side, gap in overhang(paper, placement, profile).items() if gap >= 0.5]
+    where = ", ".join(past) or "at a corner"
+    raise JobRefused(f"The paper hangs off the bed ({where}). It must lie flat on the bed: move it or choose a smaller sheet.")
+
+
+def default_placement(paper: Paper, profile: MachineProfile, pen: PenSettings | None = None) -> Placement:
+    """Centered on the part of the bed that both the pen and the nozzle reach. A sheet that would hang off
+    the bed there moves toward the bed's middle, only as far as it takes to lie on it."""
+    reach_x0, reach_y0, reach_x1, reach_y1 = reach(profile, pen or PenSettings())
+    start = ((reach_x0 + reach_x1) / 2, (reach_y0 + reach_y1) / 2)
+    middle = ((profile.bed_min[0] + profile.bed_max[0]) / 2, (profile.bed_min[1] + profile.bed_max[1]) / 2)
+    for step in range(PLACEMENT_STEPS + 1):
+        share = step / PLACEMENT_STEPS
+        spot = Placement((start[0] + share * (middle[0] - start[0]), start[1] + share * (middle[1] - start[1])))
+        if lies_on_bed(paper, spot, profile):
+            return spot
+    return Placement(middle)
+
+
+def can_reach(point: Point, profile: MachineProfile, pen: PenSettings) -> bool:
+    """Whether the pen can be there with the nozzle still over the bed."""
+    return inside(point, profile.bed) and inside(nozzle_of(point, pen), profile.bed)
+
+
+def fitting_point(paper: Paper, placement: Placement, profile: MachineProfile, pen: PenSettings) -> Point:
+    """Where the pen tip hangs while the user fits it: over the paper, on its middle line and as near its
+    front edge as the pen reaches, so the gap to the paper can be seen and the toolhead is within reach."""
+    x, middle = placement.center
+    y = middle - paper.height / 2 + FITTING_INSET
+    while y <= middle:
+        if can_reach((x, y), profile, pen):
+            return x, y
+        y += FITTING_STEP
+    raise JobRefused("The pen does not reach the middle of the paper, so it could not be fitted there. Move the paper.")
 
 
 def to_bed(strokes, paper: Paper, placement: Placement) -> list[Stroke]:

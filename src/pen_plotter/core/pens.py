@@ -1,7 +1,7 @@
 """The pens the tab offers, grouped by barrel diameter, and where a new pen's settings start.
 
-The printed holder's V-groove takes barrels of 7.5 to 13.5 mm, round, hexagonal or triangular, so
-every pen here uses the same holder. The list exists so that each pen keeps its own calibration.
+The printed holder's V-groove is sized for barrels of 7.5 to 13.5 mm, round, hexagonal or
+triangular, so every pen here is meant for the same holder. None has been tried in it yet. The list exists so that each pen keeps its own calibration.
 Diameters are grip / widest, from JetPens spec tables; see the holder design document.
 """
 from __future__ import annotations
@@ -51,5 +51,5 @@ def holder_defaults() -> PenSettings:
                        spring_travel=holder.SPRING_TRAVEL)
 
 
-def starting_settings(on_tested_printer: bool) -> PenSettings:
-    return holder_defaults() if on_tested_printer else PenSettings()
+def starting_settings(on_the_x1c: bool) -> PenSettings:
+    return holder_defaults() if on_the_x1c else PenSettings()
